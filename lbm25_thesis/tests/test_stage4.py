@@ -91,3 +91,42 @@ def test_min_df_filter_and_fp16_vocab_matrix(tmp_path) -> None:
     s32 = vm_fp32.cosine_similarities(q)
     s16 = vm_fp16.cosine_similarities(q)
     assert np.allclose(s32, s16, atol=1e-2)
+
+
+def test_mmap_index_matches_in_memory_bm25(tmp_path) -> None:
+    from lbm25.bm25 import BM25Retriever
+    from lbm25.mmap_index import MmapInvertedIndex
+
+    corpus = {
+        "101": {"title": "Python", "text": "python programming software developer"},
+        "102": {"title": "Java", "text": "java software engineering backend"},
+        "103": {"title": "Cooking", "text": "pasta tomato basil recipe"},
+    }
+    jsonl_path = tmp_path / "corpus.jsonl"
+    with jsonl_path.open("w", encoding="utf-8") as f:
+        for doc_id, doc in corpus.items():
+            f.write(
+                json.dumps({"_id": doc_id, "title": doc["title"], "text": doc["text"]})
+                + "\n"
+            )
+
+    prep = SparsePreprocessor()
+    mem_idx = InvertedIndex.build(corpus, prep)
+    mmap_idx = MmapInvertedIndex.build_from_jsonl(
+        jsonl_path, tmp_path / "mmap_idx", prep, num_shards=4, show_progress=False
+    )
+
+    assert mmap_idx.N == mem_idx.N
+    assert mmap_idx.avgdl == pytest.approx(mem_idx.avgdl)
+    assert sorted(mmap_idx.vocab) == sorted(mem_idx.vocab)
+    assert sorted(mmap_idx.vocab_with_min_df(2)) == sorted(mem_idx.vocab_with_min_df(2))
+
+    bm25_mem = BM25Retriever(mem_idx, prep, k1=1.2, b=0.75)
+    bm25_mmap = BM25Retriever(mmap_idx, prep, k1=1.2, b=0.75)
+
+    r_mem = bm25_mem.search("python software", top_k=10)
+    r_mmap = bm25_mmap.search("python software", top_k=10)
+
+    assert [d for d, _ in r_mmap] == [d for d, _ in r_mem]
+    for (_, s_m), (_, s_mm) in zip(r_mem, r_mmap):
+        assert s_mm == pytest.approx(s_m, rel=1e-5)

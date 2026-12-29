@@ -4,6 +4,7 @@ Spec:
 - IDF(t) = ln((N - n + 0.5) / (n + 0.5) + 1)
 - Defaults: k1 = 1.2, b = 0.75 (configurable)
 - Single-pass scoring over the inverted index
+- Supports both in-memory `InvertedIndex` and disk-backed `MmapInvertedIndex`
 """
 
 from __future__ import annotations
@@ -14,7 +15,6 @@ from typing import Dict, List, Tuple
 
 import numpy as np
 
-from lbm25.index import InvertedIndex
 from lbm25.preprocessing import SparsePreprocessor
 
 
@@ -23,12 +23,29 @@ def compute_bm25_idf(N: int, df: int) -> float:
     return math.log((N - df + 0.5) / (df + 0.5) + 1.0)
 
 
+class _LazyIDFMap:
+    """Zero-RAM IDF lookup computed on the fly for memory-mapped indexes."""
+
+    def __init__(self, index) -> None:
+        self._index = index
+
+    def __getitem__(self, term: str) -> float:
+        df_val = self._index.get_df(term)
+        return compute_bm25_idf(self._index.N, df_val)
+
+    def get(self, term: str, default: float = 0.0) -> float:
+        df_val = self._index.get_df(term)
+        if df_val <= 0:
+            return default
+        return compute_bm25_idf(self._index.N, df_val)
+
+
 class BM25Retriever:
     """BM25 retriever supporting single-pass weighted-term scoring."""
 
     def __init__(
         self,
-        index: InvertedIndex,
+        index,
         preprocessor: SparsePreprocessor,
         k1: float = 1.2,
         b: float = 0.75,
@@ -37,19 +54,24 @@ class BM25Retriever:
         self.preprocessor = preprocessor
         self.k1 = float(k1)
         self.b = float(b)
+        self._is_mmap = bool(getattr(index, "is_mmap", False))
 
-        # Precompute IDF per vocabulary term
-        self.idf: Dict[str, float] = {
-            term: compute_bm25_idf(index.N, df) for term, df in index.df.items()
-        }
-
-        # Precompute per-document length normalization factor: k1 * (1 - b + b * dl / avgdl)
-        if index.N > 0 and index.avgdl > 0.0:
-            self.doc_norm: np.ndarray = self.k1 * (
-                1.0 - self.b + self.b * (index.doc_lengths.astype(np.float64) / index.avgdl)
-            )
+        if self._is_mmap:
+            # Avoid duplicating millions of IDF floats or a 70 MB float64 doc_norm array in RAM
+            self.idf = _LazyIDFMap(index)
+            self.doc_norm = None
         else:
-            self.doc_norm = np.zeros(index.N, dtype=np.float64)
+            self.idf: Dict[str, float] = {
+                term: compute_bm25_idf(index.N, df) for term, df in index.df.items()
+            }
+            if index.N > 0 and index.avgdl > 0.0:
+                self.doc_norm: np.ndarray | None = self.k1 * (
+                    1.0
+                    - self.b
+                    + self.b * (index.doc_lengths.astype(np.float64) / index.avgdl)
+                )
+            else:
+                self.doc_norm = np.zeros(index.N, dtype=np.float64)
 
     def score_weighted_terms(
         self,
@@ -68,8 +90,14 @@ class BM25Retriever:
         if self.index.N == 0 or not term_weights:
             return []
 
-        scores = np.zeros(self.index.N, dtype=np.float64)
+        scores = np.zeros(
+            self.index.N,
+            dtype=np.float32 if self._is_mmap else np.float64,
+        )
         k1_plus_1 = self.k1 + 1.0
+        one_minus_b = 1.0 - self.b
+        b_over_avgdl = (self.b / self.index.avgdl) if self.index.avgdl > 0.0 else 0.0
+        doc_lengths = self.index.doc_lengths
         any_matched = False
 
         for term, weight in term_weights.items():
@@ -80,10 +108,17 @@ class BM25Retriever:
                 continue
             doc_idxs, tfs = postings
             idf_val = self.idf[term]
-            tf_f = tfs.astype(np.float64)
-            term_scores = (weight * idf_val) * (
-                (tf_f * k1_plus_1) / (tf_f + self.doc_norm[doc_idxs])
-            )
+            if self._is_mmap:
+                tf_f = tfs.astype(np.float32)
+                norm = (self.k1 * (one_minus_b + b_over_avgdl * doc_lengths[doc_idxs].astype(np.float32)))
+                term_scores = (np.float32(weight * idf_val)) * (
+                    (tf_f * np.float32(k1_plus_1)) / (tf_f + norm)
+                )
+            else:
+                tf_f = tfs.astype(np.float64)
+                term_scores = (weight * idf_val) * (
+                    (tf_f * k1_plus_1) / (tf_f + self.doc_norm[doc_idxs])  # type: ignore[index]
+                )
             scores[doc_idxs] += term_scores
             any_matched = True
 
@@ -97,7 +132,6 @@ class BM25Retriever:
         k = min(top_k, len(nonzero_idxs))
         nz_scores = scores[nonzero_idxs]
 
-        # Efficient top-k selection when many documents match
         if k < len(nonzero_idxs):
             part_pos = np.argpartition(nz_scores, -k)[-k:]
             cand_idxs = nonzero_idxs[part_pos]

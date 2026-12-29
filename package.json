@@ -1,5 +1,5 @@
 {
-  "name": "bm25-web",
+  "name": "lbm25-web",
   "private": true,
   "version": "0.0.0",
   "type": "module",
