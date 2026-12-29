@@ -285,3 +285,44 @@ class MmapInvertedIndex:
         }
         (out / "meta.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
         return cls(out)
+
+
+class DiskCorpusReader:
+    """Zero-RAM random-access reader for corpus.jsonl using byte offsets."""
+
+    def __init__(self, jsonl_path: str | Path, offsets_path: str | Path, doc_ids_npy: str | Path) -> None:
+        self.jsonl_path = Path(jsonl_path)
+        self.offsets = np.load(offsets_path, mmap_mode="r")
+        self.doc_ids = np.load(doc_ids_npy, mmap_mode="r")
+        self._fh = self.jsonl_path.open("rb")
+
+    def close(self) -> None:
+        if not self._fh.closed:
+            self._fh.close()
+
+    def _find_row(self, doc_id: str) -> int | None:
+        try:
+            target = int(doc_id)
+        except ValueError:
+            return None
+        if 0 <= target < len(self.doc_ids) and int(self.doc_ids[target]) == target:
+            return target
+        pos = int(np.searchsorted(self.doc_ids, target))
+        if pos < len(self.doc_ids) and int(self.doc_ids[pos]) == target:
+            return pos
+        matches = np.flatnonzero(self.doc_ids == target)
+        return int(matches[0]) if len(matches) > 0 else None
+
+    def get(self, doc_id: str, default: Dict[str, str] | None = None) -> Dict[str, str]:
+        row_idx = self._find_row(doc_id)
+        if row_idx is None:
+            return default if default is not None else {}
+        self._fh.seek(int(self.offsets[row_idx]))
+        row = json.loads(self._fh.readline().decode("utf-8"))
+        return {
+            "title": (row.get("title") or "").strip(),
+            "text": (row.get("text") or "").strip(),
+        }
+
+    def __getitem__(self, doc_id: str) -> Dict[str, str]:
+        return self.get(doc_id)

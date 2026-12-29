@@ -13,7 +13,7 @@ from typing import Dict, List, Tuple
 
 import numpy as np
 
-from lbm25.bm25 import BM25Retriever, compute_bm25_idf
+from lbm25.bm25 import BM25Retriever, _LazyIDFMap, compute_bm25_idf
 from lbm25.index import InvertedIndex
 from lbm25.preprocessing import SparsePreprocessor
 
@@ -49,7 +49,7 @@ class BM25LRetriever:
 
     def __init__(
         self,
-        index: InvertedIndex,
+        index,
         preprocessor: SparsePreprocessor,
         k1: float = 1.2,
         b: float = 0.75,
@@ -60,24 +60,35 @@ class BM25LRetriever:
         self.k1 = float(k1)
         self.b = float(b)
         self.delta = float(delta)
+        self._is_mmap = bool(getattr(index, "is_mmap", False))
 
-        self.idf: Dict[str, float] = {
-            term: compute_bm25_idf(index.N, df) for term, df in index.df.items()
-        }
-        if index.N > 0 and index.avgdl > 0.0:
-            self.length_norm: np.ndarray = (
-                1.0 - self.b + self.b * (index.doc_lengths.astype(np.float64) / index.avgdl)
-            )
+        if self._is_mmap:
+            self.idf = _LazyIDFMap(index)
+            self.length_norm = None
         else:
-            self.length_norm = np.ones(index.N, dtype=np.float64)
+            self.idf: Dict[str, float] = {
+                term: compute_bm25_idf(index.N, df) for term, df in index.df.items()
+            }
+            if index.N > 0 and index.avgdl > 0.0:
+                self.length_norm: np.ndarray | None = (
+                    1.0 - self.b + self.b * (index.doc_lengths.astype(np.float64) / index.avgdl)
+                )
+            else:
+                self.length_norm = np.ones(index.N, dtype=np.float64)
 
     def search(self, query_text: str, top_k: int = 1000) -> List[Tuple[str, float]]:
         tokens = self.preprocessor.tokenize(query_text)
         if not tokens or self.index.N == 0:
             return []
 
-        scores = np.zeros(self.index.N, dtype=np.float64)
+        scores = np.zeros(
+            self.index.N,
+            dtype=np.float32 if self._is_mmap else np.float64,
+        )
         k1_plus_1 = self.k1 + 1.0
+        one_minus_b = 1.0 - self.b
+        b_over_avgdl = (self.b / self.index.avgdl) if self.index.avgdl > 0.0 else 0.0
+        doc_lengths = self.index.doc_lengths
         any_matched = False
 
         for term, qf in Counter(tokens).items():
@@ -85,11 +96,19 @@ class BM25LRetriever:
             if postings is None:
                 continue
             doc_idxs, tfs = postings
-            c_td = tfs.astype(np.float64) / self.length_norm[doc_idxs]
-            c_shifted = c_td + self.delta
-            term_scores = (float(qf) * self.idf[term]) * (
-                (k1_plus_1 * c_shifted) / (self.k1 + c_shifted)
-            )
+            idf_val = self.idf[term]
+            if self._is_mmap:
+                norm = one_minus_b + b_over_avgdl * doc_lengths[doc_idxs].astype(np.float32)
+                c_shifted = tfs.astype(np.float32) / norm + np.float32(self.delta)
+                term_scores = np.float32(float(qf) * idf_val) * (
+                    (np.float32(k1_plus_1) * c_shifted) / (np.float32(self.k1) + c_shifted)
+                )
+            else:
+                c_td = tfs.astype(np.float64) / self.length_norm[doc_idxs]  # type: ignore[index]
+                c_shifted = c_td + self.delta
+                term_scores = (float(qf) * idf_val) * (
+                    (k1_plus_1 * c_shifted) / (self.k1 + c_shifted)
+                )
             scores[doc_idxs] += term_scores
             any_matched = True
 
@@ -103,7 +122,7 @@ class BM25PlusRetriever:
 
     def __init__(
         self,
-        index: InvertedIndex,
+        index,
         preprocessor: SparsePreprocessor,
         k1: float = 1.2,
         b: float = 0.75,
@@ -114,24 +133,35 @@ class BM25PlusRetriever:
         self.k1 = float(k1)
         self.b = float(b)
         self.delta = float(delta)
+        self._is_mmap = bool(getattr(index, "is_mmap", False))
 
-        self.idf: Dict[str, float] = {
-            term: compute_bm25_idf(index.N, df) for term, df in index.df.items()
-        }
-        if index.N > 0 and index.avgdl > 0.0:
-            self.doc_norm: np.ndarray = self.k1 * (
-                1.0 - self.b + self.b * (index.doc_lengths.astype(np.float64) / index.avgdl)
-            )
+        if self._is_mmap:
+            self.idf = _LazyIDFMap(index)
+            self.doc_norm = None
         else:
-            self.doc_norm = np.zeros(index.N, dtype=np.float64)
+            self.idf: Dict[str, float] = {
+                term: compute_bm25_idf(index.N, df) for term, df in index.df.items()
+            }
+            if index.N > 0 and index.avgdl > 0.0:
+                self.doc_norm: np.ndarray | None = self.k1 * (
+                    1.0 - self.b + self.b * (index.doc_lengths.astype(np.float64) / index.avgdl)
+                )
+            else:
+                self.doc_norm = np.zeros(index.N, dtype=np.float64)
 
     def search(self, query_text: str, top_k: int = 1000) -> List[Tuple[str, float]]:
         tokens = self.preprocessor.tokenize(query_text)
         if not tokens or self.index.N == 0:
             return []
 
-        scores = np.zeros(self.index.N, dtype=np.float64)
+        scores = np.zeros(
+            self.index.N,
+            dtype=np.float32 if self._is_mmap else np.float64,
+        )
         k1_plus_1 = self.k1 + 1.0
+        one_minus_b = 1.0 - self.b
+        b_over_avgdl = (self.b / self.index.avgdl) if self.index.avgdl > 0.0 else 0.0
+        doc_lengths = self.index.doc_lengths
         any_matched = False
 
         for term, qf in Counter(tokens).items():
@@ -139,10 +169,21 @@ class BM25PlusRetriever:
             if postings is None:
                 continue
             doc_idxs, tfs = postings
-            tf_f = tfs.astype(np.float64)
-            term_scores = (float(qf) * self.idf[term]) * (
-                (tf_f * k1_plus_1) / (tf_f + self.doc_norm[doc_idxs]) + self.delta
-            )
+            idf_val = self.idf[term]
+            if self._is_mmap:
+                tf_f = tfs.astype(np.float32)
+                norm = np.float32(self.k1) * (
+                    np.float32(one_minus_b)
+                    + np.float32(b_over_avgdl) * doc_lengths[doc_idxs].astype(np.float32)
+                )
+                term_scores = np.float32(float(qf) * idf_val) * (
+                    (tf_f * np.float32(k1_plus_1)) / (tf_f + norm) + np.float32(self.delta)
+                )
+            else:
+                tf_f = tfs.astype(np.float64)
+                term_scores = (float(qf) * idf_val) * (
+                    (tf_f * k1_plus_1) / (tf_f + self.doc_norm[doc_idxs]) + self.delta  # type: ignore[index]
+                )
             scores[doc_idxs] += term_scores
             any_matched = True
 

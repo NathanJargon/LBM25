@@ -11,6 +11,7 @@ pytest>=7.4
 torch>=2.1
 sentence-transformers>=2.6
 faiss-cpu>=1.8
+matplotlib>=3.8
 # Web explorer API
 fastapi>=0.110
 uvicorn>=0.29
