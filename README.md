@@ -68,7 +68,18 @@ Hyperparameters were tuned once on **BEIR SciFact Train** (`809` queries, grid s
 
 - **Query drift vs. BM25**: **3 wins / 1 loss / 46 ties** (`NDCG@10`).
 
-### BEIR MS MARCO Test (`43` queries, `8,841,823` passages · `df ≥ 5`, `float16 V`)
+### BEIR MS MARCO Dev (`6,980` queries, `8,841,823` passages · `df ≥ 5`, `float16 V`)
+
+| Method | NDCG@10 | Recall@10 | Recall@100 | MRR | Latency (ms/q) | RAM (RSS) |
+|---|---:|---:|---:|---:|---:|---:|
+| BM25 | 0.2276 | 0.3783 | 0.6445 | 0.1943 | 41.64 | 1,752.4 MB |
+| **LBM25 (Proposed)** | **0.2280** | **0.3789** | **0.6468** | **0.1947** | 158.92 | 1,858.4 MB |
+
+- **All 4 metrics improved** on `6,980` queries using zero-shot hyperparameters frozen from SciFact Train (`τ=0.2, k=3, λ=0.3`).
+- **`Recall@100` statistically significant on both tests**: **`+0.0023`** (**21 wins / 5 losses / 6,954 ties**, paired `t = 3.140, p = 0.0017, d_z = 0.038`; Wilcoxon `p = 0.0017, r = 0.615`).
+- **Low query drift (`NDCG@10`)**: `69 wins / 86 losses / 6,825 ties` (`97.8%` unchanged; mean gain on wins `+0.158` vs. mean loss `-0.097`).
+
+### BEIR MS MARCO Test / DL19 (`43` queries, `8,841,823` passages · `df ≥ 5`, `float16 V`)
 
 | Method | NDCG@10 | Recall@10 | Recall@100 | MRR | Latency (ms/q)* | RAM (RSS) |
 |---|---:|---:|---:|---:|---:|---:|
@@ -76,7 +87,7 @@ Hyperparameters were tuned once on **BEIR SciFact Train** (`809` queries, grid s
 | LBM25 (Proposed) | 0.4457 | 0.1301 | **0.4382** | 0.7813 | 544.62 | 1,007.9 MB |
 
 - **Recall@100 vs. BM25**: **`+0.0029`** (**5 wins / 0 losses / 38 ties**, `d_z = 0.294`, `r = 1.0`, `p = 0.0608`).
-- *\*Note: the initial benchmark run used NumPy chunked `float16→float32` matmul. Subsequent PyTorch `torch.mv` optimization reduced live CPU latency to **~152–169 ms/query** (`max_diff = 0.000000`).*
+- *\*Note: the initial `test` benchmark used NumPy chunked `float16→float32` matmul. PyTorch `torch.mv` optimization (used in the `dev` run above and live web app) cut CPU latency to **~152–169 ms/query** (`max_diff = 0.000000`).*
 
 ---
 
