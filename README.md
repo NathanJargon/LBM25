@@ -19,6 +19,11 @@ Searching *"programming software for employment"* across all **8,841,823** MS MA
 
 ![LBM25 live search on 8.84M MS MARCO passages](docs/screenshots/msmarco-live.png)
 
+### Live Wikipedia Demo (Official Titles & Direct Article Links)
+Because BEIR MS MARCO strips source URLs and titles from its 8.84M passages, the explorer also includes a separate **Live Wikipedia** mode (not part of the BEIR thesis benchmarks) that fetches real Wikipedia articles on the fly and re-ranks them with the exact same Python `BM25` vs `LBM25` engine. On *"programming software for employment"*, **LBM25** expands with `programmer (0.566)`, `programmers (0.524)`, and `programmable (0.496)`—promoting **`Programmer` (`▲ +3`)** straight to **#1** over BM25's *`Employment agency`*, with a direct **`Open Wikipedia ↗`** link.
+
+![LBM25 Live Wikipedia demo promoting Programmer to #1](docs/screenshots/wikipedia-live.png)
+
 ### Parameter Tuning & Dark Mode
 Adjust semantic weight (`λ`), similarity cutoff (`τ`), and max added terms (`k`) interactively—or reset to the winning defaults tuned on SciFact Train.
 
@@ -168,8 +173,9 @@ cd ..
 ## Tutorial 3: Exploring the Web UI
 
 1. **Try It Live (`?tab=search`)**
-   - Pick **SciFact** (`5.2K` docs), **TREC-COVID** (`171K` docs), or **MS MARCO** (`8.8M` docs — zero-RAM memory-mapped postings & byte-offset passage reader).
-   - Type any question or click a curated **Win / Loss / Neutral / General** example chip.
+   - Pick **SciFact** (`5.2K` docs), **TREC-COVID** (`171K` docs), **MS MARCO** (`8.8M` docs — zero-RAM mmap postings), or **Live Wikipedia** (real-time articles with official titles & direct Wikipedia URLs; kept separate from thesis benchmarks).
+   - Type any question or press **`/`** to focus the search bar; click a curated example chip or **Recent** search.
+   - Hover any card to cross-highlight the same document across **BM25** and **LBM25**, toggle **Only moved**, click **`Open Article ↗` / `Open Wikipedia ↗`**, or click **`Share`** to copy a permalink with exact slider settings.
    - Check the **Query Expansion Bridge** to see your exact keywords, the added semantic concepts with cosine similarity bars, excluded stems, latency breakdown, and whether safe fallback triggered.
    - Click **Tune Parameters** to move `λ`, `τ`, and `k` sliders live (try raising `τ` to `0.65+` to watch the **Safe fallback → exact BM25** badge trigger!).
    - Click any document card to open the full abstract reader with highlighted matches (`slate` = exact keyword, `teal` = LBM25 expansion term).

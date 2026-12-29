@@ -12,10 +12,16 @@ import {
   BookIcon,
   ChartIcon,
   CheckCircleIcon,
+  CheckIcon,
+  ClockIcon,
   CloseIcon,
+  CopyIcon,
+  DownloadIcon,
+  ExternalLinkIcon,
   MoonIcon,
   ResetIcon,
   SearchIcon,
+  ShareIcon,
   ShieldIcon,
   SlidersIcon,
   SparklesIcon,
@@ -65,14 +71,34 @@ function App() {
 
   // Live search state
   const [query, setQuery] = useState('')
-  const [tau, setTau] = useState(0.2)
-  const [k, setK] = useState(3)
-  const [lambdaWeight, setLambdaWeight] = useState(0.3)
+  const [tau, setTau] = useState(() => {
+    const p = Number(initialParams.get('tau'))
+    return Number.isFinite(p) && p >= 0 && p <= 1 && initialParams.has('tau') ? p : 0.2
+  })
+  const [k, setK] = useState(() => {
+    const p = Number(initialParams.get('k'))
+    return Number.isFinite(p) && p >= 1 && p <= 20 && initialParams.has('k') ? Math.round(p) : 3
+  })
+  const [lambdaWeight, setLambdaWeight] = useState(() => {
+    const p = Number(initialParams.get('lambda'))
+    return Number.isFinite(p) && p >= 0 && p <= 1 && initialParams.has('lambda') ? p : 0.3
+  })
   const [showControls, setShowControls] = useState(() => initialParams.get('controls') === '1')
   const [searching, setSearching] = useState(false)
   const [searchError, setSearchError] = useState(null)
   const [searchResult, setSearchResult] = useState(null)
   const [selectedDoc, setSelectedDoc] = useState(null)
+  const [hoveredDocId, setHoveredDocId] = useState(null)
+  const [onlyChanged, setOnlyChanged] = useState(false)
+  const [copiedKey, setCopiedKey] = useState(null)
+  const [recentSearches, setRecentSearches] = useState(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem('lbm25-recent') || '[]')
+      return Array.isArray(saved) ? saved.slice(0, 6) : []
+    } catch {
+      return []
+    }
+  })
 
   // Results state
   const [resultsData, setResultsData] = useState(null)
@@ -85,6 +111,51 @@ function App() {
   const [sigMetric, setSigMetric] = useState('ndcg@10')
 
   const initialAutoRan = useRef(false)
+  const searchInputRef = useRef(null)
+
+  const flashCopied = useCallback((key, text) => {
+    if (navigator.clipboard?.writeText) {
+      navigator.clipboard.writeText(text).catch(() => {})
+    }
+    setCopiedKey(key)
+    window.setTimeout(() => {
+      setCopiedKey((curr) => (curr === key ? null : curr))
+    }, 1800)
+  }, [])
+
+  const recordRecent = useCallback((qText, dsId) => {
+    const clean = qText.trim()
+    if (!clean) return
+    setRecentSearches((prev) => {
+      const next = [
+        { query: clean, dataset: dsId },
+        ...prev.filter(
+          (item) => !(item.query.toLowerCase() === clean.toLowerCase() && item.dataset === dsId),
+        ),
+      ].slice(0, 6)
+      try {
+        localStorage.setItem('lbm25-recent', JSON.stringify(next))
+      } catch {
+        // ignore storage errors
+      }
+      return next
+    })
+  }, [])
+
+  useEffect(() => {
+    const onKeyDown = (e) => {
+      const tag = (e.target?.tagName || '').toLowerCase()
+      const typing = tag === 'input' || tag === 'textarea' || tag === 'select'
+      if (e.key === 'Escape' && selectedDoc) {
+        setSelectedDoc(null)
+      } else if (e.key === '/' && !typing && activeTab === 'search') {
+        e.preventDefault()
+        searchInputRef.current?.focus()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [selectedDoc, activeTab])
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme)
@@ -116,13 +187,14 @@ function App() {
         }
         const data = await res.json()
         setSearchResult(data)
+        recordRecent(q, targetDataset ?? selectedDataset)
       } catch (err) {
         setSearchError(err.message || 'Could not reach the LBM25 API server.')
       } finally {
         setSearching(false)
       }
     },
-    [query, selectedDataset, tau, k, lambdaWeight],
+    [query, selectedDataset, tau, k, lambdaWeight, recordRecent],
   )
 
   useEffect(() => {
@@ -143,9 +215,9 @@ function App() {
         if (dsPayload.frozen_params) {
           const fp = dsPayload.frozen_params
           setFrozenParams(fp)
-          setTau(Number(fp.tau))
-          setK(Number(fp.k))
-          setLambdaWeight(Number(fp.lambda))
+          if (!initialParams.has('tau')) setTau(Number(fp.tau))
+          if (!initialParams.has('k')) setK(Number(fp.k))
+          if (!initialParams.has('lambda')) setLambdaWeight(Number(fp.lambda))
         }
         if (rPayload) setResultsData(rPayload)
 
@@ -160,18 +232,27 @@ function App() {
           const paramQuery = initialParams.get('q')
           const firstSample =
             paramQuery ||
-            (defaultDs.id === 'msmarco'
+            (defaultDs.id === 'msmarco' || defaultDs.id === 'wikipedia'
               ? 'programming software for employment'
               : defaultDs.sample_queries?.[0]?.text)
           if (firstSample && !initialAutoRan.current) {
             initialAutoRan.current = true
             setQuery(firstSample)
+            const tInit = initialParams.has('tau')
+              ? Number(initialParams.get('tau'))
+              : Number(dsPayload.frozen_params?.tau ?? 0.2)
+            const kInit = initialParams.has('k')
+              ? Math.round(Number(initialParams.get('k')))
+              : Number(dsPayload.frozen_params?.k ?? 3)
+            const lInit = initialParams.has('lambda')
+              ? Number(initialParams.get('lambda'))
+              : Number(dsPayload.frozen_params?.lambda ?? 0.3)
             executeSearch({
               targetQuery: firstSample,
               targetDataset: defaultDs.id,
-              targetTau: Number(dsPayload.frozen_params?.tau ?? 0.2),
-              targetK: Number(dsPayload.frozen_params?.k ?? 3),
-              targetLambda: Number(dsPayload.frozen_params?.lambda ?? 0.3),
+              targetTau: tInit,
+              targetK: kInit,
+              targetLambda: lInit,
             })
           }
         }
@@ -235,6 +316,40 @@ function App() {
       targetLambda: Number(frozenParams.lambda ?? 0.3),
     })
   }
+
+  const handleShareSearch = () => {
+    const url = new URL(window.location.href)
+    url.search = ''
+    url.searchParams.set('tab', 'search')
+    url.searchParams.set('dataset', selectedDataset)
+    if (query.trim()) url.searchParams.set('q', query.trim())
+    url.searchParams.set('tau', String(tau))
+    url.searchParams.set('k', String(k))
+    url.searchParams.set('lambda', String(lambdaWeight))
+    flashCopied('share', url.toString())
+  }
+
+  const handleExportBenchmarkCsv = () => {
+    if (!activeBenchRows.length) return
+    const cols = ['dataset', 'split', 'method', 'num_queries', 'ndcg@10', 'recall@10', 'recall@100', 'mrr', 'mean_latency_ms', 'memory_mb']
+    const lines = [
+      cols.join(','),
+      ...activeBenchRows.map((row) => cols.map((c) => row[c] ?? '').join(',')),
+    ]
+    const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `lbm25_${resultsDataset}_benchmark.csv`
+    a.click()
+    URL.revokeObjectURL(url)
+  }
+
+  const visibleLbm25Results = useMemo(() => {
+    const list = searchResult?.lbm25_results || []
+    if (!onlyChanged) return list
+    return list.filter((d) => d.is_new || (d.rank_delta != null && d.rank_delta !== 0))
+  }, [searchResult, onlyChanged])
 
   const isCustomParams =
     Math.abs(tau - Number(frozenParams.tau ?? 0.2)) > 1e-6 ||
@@ -382,7 +497,9 @@ function App() {
                       title={ds.subtitle}
                     >
                       <span className="ds-name">{ds.label}</span>
-                      <span className="ds-count mono">{formatCount(ds.doc_count)} docs</span>
+                      <span className="ds-count mono">
+                        {ds.is_live_demo ? 'Live' : `${formatCount(ds.doc_count)} docs`}
+                      </span>
                     </button>
                   ))}
                 </div>
@@ -401,11 +518,12 @@ function App() {
                 <div className="search-input-wrap">
                   <SearchIcon size={18} />
                   <input
+                    ref={searchInputRef}
                     type="text"
                     className="search-input"
                     value={query}
                     onChange={(e) => setQuery(e.target.value)}
-                    placeholder="Ask a scientific question or enter keywords…"
+                    placeholder="Ask a question or enter keywords… (press / to focus)"
                     aria-label="Search query"
                   />
                   {query && (
@@ -428,6 +546,54 @@ function App() {
                   <span>{searching ? 'Searching…' : 'Compare'}</span>
                 </button>
               </form>
+
+              {recentSearches.length > 0 && (
+                <div className="samples-row recent-row">
+                  <span className="samples-label recent-label">
+                    <ClockIcon size={13} /> Recent:
+                  </span>
+                  <div className="samples-list">
+                    {recentSearches.map((item, idx) => (
+                      <button
+                        key={`${item.dataset}-${item.query}-${idx}`}
+                        type="button"
+                        className="recent-chip"
+                        onClick={() => {
+                          setSelectedDataset(item.dataset)
+                          setQuery(item.query)
+                          executeSearch({ targetDataset: item.dataset, targetQuery: item.query })
+                        }}
+                        title={`Re-run on ${item.dataset}`}
+                      >
+                        <span className="recent-ds mono">
+                          {item.dataset === 'trec-covid'
+                            ? 'COVID'
+                            : item.dataset === 'msmarco'
+                              ? 'MARCO'
+                              : item.dataset === 'wikipedia'
+                                ? 'WIKI'
+                                : 'SCI'}
+                        </span>
+                        <span>{item.query.length > 36 ? `${item.query.slice(0, 36)}…` : item.query}</span>
+                      </button>
+                    ))}
+                    <button
+                      type="button"
+                      className="recent-clear"
+                      onClick={() => {
+                        setRecentSearches([])
+                        try {
+                          localStorage.removeItem('lbm25-recent')
+                        } catch {
+                          // ignore
+                        }
+                      }}
+                    >
+                      Clear
+                    </button>
+                  </div>
+                </div>
+              )}
 
               {currentDatasetMeta?.sample_queries?.length > 0 && (
                 <div className="samples-row">
@@ -543,11 +709,23 @@ function App() {
               </div>
             )}
 
+            {selectedDataset === 'wikipedia' && searchResult?.dataset === 'wikipedia' && (
+              <div className="wiki-demo-note">
+                <strong>Live Wikipedia Demo</strong> — showing{' '}
+                <strong>{searchResult.corpus_doc_count}</strong> real articles fetched on the fly
+                with official titles and direct Wikipedia links, re-ranked with your Python{' '}
+                <strong>BM25 vs. LBM25</strong> engine. (Kept separate from the BEIR thesis
+                benchmarks.)
+              </div>
+            )}
+
             {selectedDataset !== 'scifact' && searching && (
               <div className="info-note">
-                {selectedDataset === 'msmarco'
-                  ? 'Searching all 8.84M MS MARCO passages with memory-mapped postings & float16 matrix V (first load takes a few seconds)…'
-                  : 'Loading the 171K-document TREC-COVID index & vocabulary matrix into CPU memory… this only happens once.'}
+                {selectedDataset === 'wikipedia'
+                  ? 'Fetching real Wikipedia articles and running live LBM25 semantic expansion…'
+                  : selectedDataset === 'msmarco'
+                    ? 'Searching all 8.84M MS MARCO passages with memory-mapped postings & float16 matrix V (first load takes a few seconds)…'
+                    : 'Loading the 171K-document TREC-COVID index & vocabulary matrix into CPU memory… this only happens once.'}
               </div>
             )}
 
@@ -585,6 +763,15 @@ function App() {
                           <CheckCircleIcon size={13} /> Top-10 order preserved
                         </span>
                       )}
+                      <button
+                        type="button"
+                        className="qol-chip-btn"
+                        onClick={handleShareSearch}
+                        title="Copy a direct link to this exact search and slider settings"
+                      >
+                        {copiedKey === 'share' ? <CheckIcon size={13} /> : <ShareIcon size={13} />}
+                        <span>{copiedKey === 'share' ? 'Link copied!' : 'Share'}</span>
+                      </button>
                     </div>
                   </div>
 
@@ -695,7 +882,9 @@ function App() {
                       {searchResult.bm25_results.map((doc) => (
                         <article
                           key={`bm-${doc.doc_id}`}
-                          className="doc-card"
+                          className={`doc-card ${hoveredDocId === doc.doc_id ? 'is-synced-hover' : ''}`}
+                          onMouseEnter={() => setHoveredDocId(doc.doc_id)}
+                          onMouseLeave={() => setHoveredDocId(null)}
                           onClick={() =>
                             setSelectedDoc({
                               ...doc,
@@ -721,7 +910,7 @@ function App() {
                           </h3>
                           <p className="doc-snippet">
                             <HighlightText
-                              text={doc.text}
+                              text={doc.snippet ?? doc.text}
                               queryTerms={searchResult.query_tokens}
                               expansionTerms={[]}
                               maxChars={195}
@@ -729,11 +918,30 @@ function App() {
                           </p>
                           <div className="doc-foot">
                             <span className="doc-id mono">ID {doc.doc_id}</span>
-                            <div className="score-bar-mini">
-                              <div
-                                className="score-bar-fill fill-bm25"
-                                style={{ width: `${(doc.score / maxBm25Score) * 100}%` }}
-                              />
+                            <div className="doc-foot-actions">
+                              {doc.article_url && (
+                                <a
+                                  href={doc.article_url}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="article-link-btn"
+                                  onClick={(e) => e.stopPropagation()}
+                                  title={
+                                    doc.is_direct_link
+                                      ? 'Open the original article in a new tab'
+                                      : 'MS MARCO has no stored URL — searches the web for this passage'
+                                  }
+                                >
+                                  <span>{doc.article_label || 'Open'}</span>
+                                  <ExternalLinkIcon size={11} />
+                                </a>
+                              )}
+                              <div className="score-bar-mini">
+                                <div
+                                  className="score-bar-fill fill-bm25"
+                                  style={{ width: `${(doc.score / maxBm25Score) * 100}%` }}
+                                />
+                              </div>
                             </div>
                           </div>
                         </article>
@@ -754,16 +962,32 @@ function App() {
                           <span className="mono">{searchResult.params.effective_lambda.toFixed(2)}</span>)
                         </p>
                       </div>
-                      <span className="col-count mono">Top {searchResult.lbm25_results.length}</span>
+                      <div className="col-header-right">
+                        {searchResult.diff_summary.order_changed && (
+                          <button
+                            type="button"
+                            className={`filter-pill ${onlyChanged ? 'is-active' : ''}`}
+                            onClick={() => setOnlyChanged((v) => !v)}
+                            title="Show only documents that moved rank or are new in top 10"
+                          >
+                            {onlyChanged ? 'Showing moved' : 'Only moved'}
+                          </button>
+                        )}
+                        <span className="col-count mono">
+                          Top {visibleLbm25Results.length}
+                        </span>
+                      </div>
                     </div>
                     <div className="doc-list">
-                      {searchResult.lbm25_results.map((doc) => {
+                      {visibleLbm25Results.map((doc) => {
                         const delta = doc.rank_delta
                         const hasBoost = doc.matched_expansion_terms.length > 0
                         return (
                           <article
                             key={`lbm-${doc.doc_id}`}
-                            className={`doc-card ${hasBoost ? 'doc-boosted' : ''} ${delta > 0 || doc.is_new ? 'doc-promoted' : ''}`}
+                            className={`doc-card ${hasBoost ? 'doc-boosted' : ''} ${delta > 0 || doc.is_new ? 'doc-promoted' : ''} ${hoveredDocId === doc.doc_id ? 'is-synced-hover' : ''}`}
+                            onMouseEnter={() => setHoveredDocId(doc.doc_id)}
+                            onMouseLeave={() => setHoveredDocId(null)}
                             onClick={() =>
                               setSelectedDoc({
                                 ...doc,
@@ -798,7 +1022,7 @@ function App() {
                             </h3>
                             <p className="doc-snippet">
                               <HighlightText
-                                text={doc.text}
+                                text={doc.snippet ?? doc.text}
                                 queryTerms={searchResult.query_tokens}
                                 expansionTerms={searchResult.expansions.map((e) => e.term)}
                                 maxChars={195}
@@ -814,18 +1038,41 @@ function App() {
                                   </span>
                                 )}
                               </span>
-                              <div className="score-bar-mini">
-                                <div
-                                  className="score-bar-fill fill-lbm25"
-                                  style={{ width: `${(doc.score / maxLbm25Score) * 100}%` }}
-                                />
+                              <div className="doc-foot-actions">
+                                {doc.article_url && (
+                                  <a
+                                    href={doc.article_url}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="article-link-btn article-link-accent"
+                                    onClick={(e) => e.stopPropagation()}
+                                    title={
+                                      doc.is_direct_link
+                                        ? 'Open the original article in a new tab'
+                                        : 'MS MARCO has no stored URL — searches the web for this passage'
+                                    }
+                                  >
+                                    <span>{doc.article_label || 'Open'}</span>
+                                    <ExternalLinkIcon size={11} />
+                                  </a>
+                                )}
+                                <div className="score-bar-mini">
+                                  <div
+                                    className="score-bar-fill fill-lbm25"
+                                    style={{ width: `${(doc.score / maxLbm25Score) * 100}%` }}
+                                  />
+                                </div>
                               </div>
                             </div>
                           </article>
                         )
                       })}
-                      {searchResult.lbm25_results.length === 0 && (
-                        <div className="empty-col">No matching documents found.</div>
+                      {visibleLbm25Results.length === 0 && (
+                        <div className="empty-col">
+                          {onlyChanged
+                            ? 'No documents changed rank for this query.'
+                            : 'No matching documents found.'}
+                        </div>
                       )}
                     </div>
                   </div>
@@ -965,6 +1212,15 @@ function App() {
                             : `BEIR MS MARCO ${activeBenchRows[0]?.split || 'test'} split (${activeBenchRows[0]?.num_queries ?? '—'} queries, 8,841,823 passages · df≥5, float16 V).`}
                       </p>
                     </div>
+                    <button
+                      type="button"
+                      className="qol-chip-btn"
+                      onClick={handleExportBenchmarkCsv}
+                      disabled={!activeBenchRows.length}
+                    >
+                      <DownloadIcon size={13} />
+                      <span>Export CSV</span>
+                    </button>
                   </div>
                   <div className="table-scroll">
                     <table className="data-table">
@@ -1347,6 +1603,51 @@ function App() {
                 expansionTerms={selectedDoc.source === 'LBM25' ? selectedDoc.eTerms : []}
               />
             </p>
+            <div className="modal-actions">
+              {selectedDoc.article_url && (
+                <a
+                  href={selectedDoc.article_url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="modal-link-primary"
+                >
+                  <ExternalLinkIcon size={14} />
+                  <span>
+                    {selectedDoc.is_direct_link
+                      ? `${selectedDoc.article_label || 'Open Article'} (New Tab)`
+                      : selectedDoc.article_label || 'Find on Web'}
+                  </span>
+                </a>
+              )}
+              {selectedDoc.secondary_url && (
+                <a
+                  href={selectedDoc.secondary_url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="modal-link-secondary"
+                >
+                  <ExternalLinkIcon size={13} />
+                  <span>{selectedDoc.secondary_label}</span>
+                </a>
+              )}
+              <button
+                type="button"
+                className="modal-link-secondary"
+                onClick={() => {
+                  const citation = `${selectedDoc.title ? `${selectedDoc.title}\n` : ''}${selectedDoc.text}\n[Doc ID: ${selectedDoc.doc_id}${selectedDoc.article_url ? ` | ${selectedDoc.article_url}` : ''}]`
+                  flashCopied('modal-copy', citation)
+                }}
+              >
+                {copiedKey === 'modal-copy' ? <CheckIcon size={13} /> : <CopyIcon size={13} />}
+                <span>{copiedKey === 'modal-copy' ? 'Copied!' : 'Copy Abstract'}</span>
+              </button>
+            </div>
+            {!selectedDoc.is_direct_link && (
+              <div className="modal-note">
+                BEIR MS MARCO does not store original source URLs, so “Find on Web” searches for
+                this passage directly on Google.
+              </div>
+            )}
             <div className="modal-foot">
               <div>
                 <strong>Matched query terms:</strong>{' '}

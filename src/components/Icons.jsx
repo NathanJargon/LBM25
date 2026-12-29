@@ -102,3 +102,47 @@ export const BoltIcon = ({ size = 15 }) => (
     <path d="M13 2 4 14h7l-1 8 10-12h-7Z" />
   </svg>
 )
+
+export const ExternalLinkIcon = ({ size = 13 }) => (
+  <svg {...base} width={size} height={size}>
+    <path d="M15 3h6v6" />
+    <path d="M10 14 21 3" />
+    <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
+  </svg>
+)
+
+export const CopyIcon = ({ size = 14 }) => (
+  <svg {...base} width={size} height={size}>
+    <rect x="9" y="9" width="11" height="11" rx="2" />
+    <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+  </svg>
+)
+
+export const CheckIcon = ({ size = 14 }) => (
+  <svg {...base} width={size} height={size}>
+    <path d="m5 12 5 5L20 7" />
+  </svg>
+)
+
+export const ShareIcon = ({ size = 14 }) => (
+  <svg {...base} width={size} height={size}>
+    <circle cx="18" cy="5" r="3" />
+    <circle cx="6" cy="12" r="3" />
+    <circle cx="18" cy="19" r="3" />
+    <path d="m8.6 13.5 6.8 4M15.4 6.5l-6.8 4" />
+  </svg>
+)
+
+export const DownloadIcon = ({ size = 14 }) => (
+  <svg {...base} width={size} height={size}>
+    <path d="M12 3v12m0 0-4-4m4 4 4-4" />
+    <path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" />
+  </svg>
+)
+
+export const ClockIcon = ({ size = 13 }) => (
+  <svg {...base} width={size} height={size}>
+    <circle cx="12" cy="12" r="9" />
+    <path d="M12 7v5l3 2" />
+  </svg>
+)

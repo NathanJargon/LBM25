@@ -7,7 +7,7 @@ import json
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, Tuple
+from typing import Any, Dict, Tuple
 
 import requests
 from tqdm import tqdm
@@ -99,17 +99,21 @@ def download_beir_dataset(dataset: str, data_dir: str | Path = "data") -> Path:
 
 
 def load_corpus(dataset_dir: Path) -> Dict[str, Dict[str, str]]:
-    """Load corpus.jsonl into {doc_id: {'title': ..., 'text': ...}}."""
+    """Load corpus.jsonl into {doc_id: {'title': ..., 'text': ..., 'metadata': ...}}."""
     corpus: Dict[str, Dict[str, str]] = {}
     corpus_path = dataset_dir / "corpus.jsonl"
     with corpus_path.open("r", encoding="utf-8") as f:
         for line in f:
             row = json.loads(line)
             doc_id = str(row["_id"])
-            corpus[doc_id] = {
+            entry: Dict[str, Any] = {
                 "title": row.get("title", "") or "",
                 "text": row.get("text", "") or "",
             }
+            meta = row.get("metadata")
+            if isinstance(meta, dict) and meta:
+                entry["metadata"] = meta
+            corpus[doc_id] = entry
     return corpus
 
 
