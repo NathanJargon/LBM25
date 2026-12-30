@@ -11,6 +11,7 @@ Note on BM25F:
 from __future__ import annotations
 
 import argparse
+import gc
 import json
 import os
 import subprocess
@@ -31,7 +32,7 @@ if str(PROJECT_ROOT) not in sys.path:
 from lbm25.baselines import BM25LRetriever, BM25PlusRetriever, BM25RM3Retriever
 from lbm25.bm25 import BM25Retriever
 from lbm25.config import load_config, set_seed
-from lbm25.data import load_qrels, load_queries
+from lbm25.data import load_qrels
 from lbm25.metrics import evaluate_run, ndcg_at_k, recall_at_k, reciprocal_rank
 from lbm25.mmap_index import DiskCorpusReader, MmapInvertedIndex
 from lbm25.preprocessing import SparsePreprocessor
@@ -120,10 +121,17 @@ def run_single_method(method_key: str, split: str, max_queries: int = 0) -> None
         raise ValueError(f"Unsupported method_key: {method_key}")
     setup_time = time.perf_counter() - t_setup
 
-    all_queries = load_queries(data_dir)
     qrels = load_qrels(data_dir, split=split)
-    split_queries = {qid: all_queries[qid] for qid in qrels.keys() if qid in all_queries}
+    needed_qids = set(qrels.keys())
+    split_queries: Dict[str, str] = {}
+    with (data_dir / "queries.jsonl").open("r", encoding="utf-8") as f:
+        for line in f:
+            row = json.loads(line)
+            qid = str(row["_id"])
+            if qid in needed_qids:
+                split_queries[qid] = row.get("text", "") or ""
     split_qrels = {qid: qrels[qid] for qid in split_queries.keys()}
+    del qrels, needed_qids
     if max_queries > 0:
         keep = list(split_queries.keys())[:max_queries]
         split_queries = {qid: split_queries[qid] for qid in keep}
@@ -147,8 +155,9 @@ def run_single_method(method_key: str, split: str, max_queries: int = 0) -> None
                 "recall@100": float(row_p["recall@100"]),
                 "mrr": float(row_p["mrr"]),
             }
-            if "latency_ms" in prev.columns:
+            if "latency_ms" in prev.columns and pd.notna(row_p["latency_ms"]):
                 lats.append(float(row_p["latency_ms"]))
+                lat_map[qid_p] = float(row_p["latency_ms"])
         print(f"Resumed {len(per_q)}/{len(split_queries)} queries from {ckpt_path.name}")
 
     lat_map: Dict[str, float] = {}
@@ -177,8 +186,12 @@ def run_single_method(method_key: str, split: str, max_queries: int = 0) -> None
             if max_queries == 0 and done_since_save >= 250:
                 df_part = pd.DataFrame.from_dict(per_q, orient="index")
                 df_part.index.name = "query_id"
-                df_part.to_csv(ckpt_path)
+                df_part["latency_ms"] = [lat_map.get(str(q), np.nan) for q in df_part.index]
+                tmp_path = ckpt_path.with_suffix(".csv.tmp")
+                df_part.to_csv(tmp_path)
+                os.replace(tmp_path, ckpt_path)
                 done_since_save = 0
+                gc.collect()
     finally:
         if corpus_reader is not None:
             corpus_reader.close()

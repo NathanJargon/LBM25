@@ -60,7 +60,11 @@ class BM25Retriever:
             # Avoid duplicating millions of IDF floats or a 70 MB float64 doc_norm array in RAM
             self.idf = _LazyIDFMap(index)
             self.doc_norm = None
+            self._score_buf: np.ndarray | None = (
+                np.zeros(index.N, dtype=np.float32) if index.N > 0 else None
+            )
         else:
+            self._score_buf = None
             self.idf: Dict[str, float] = {
                 term: compute_bm25_idf(index.N, df) for term, df in index.df.items()
             }
@@ -90,10 +94,14 @@ class BM25Retriever:
         if self.index.N == 0 or not term_weights:
             return []
 
-        scores = np.zeros(
-            self.index.N,
-            dtype=np.float32 if self._is_mmap else np.float64,
-        )
+        if self._is_mmap and self._score_buf is not None:
+            scores = self._score_buf
+            scores.fill(0.0)
+        else:
+            scores = np.zeros(
+                self.index.N,
+                dtype=np.float32 if self._is_mmap else np.float64,
+            )
         k1_plus_1 = self.k1 + 1.0
         one_minus_b = 1.0 - self.b
         b_over_avgdl = (self.b / self.index.avgdl) if self.index.avgdl > 0.0 else 0.0

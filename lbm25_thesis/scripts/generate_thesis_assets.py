@@ -286,19 +286,23 @@ def plot_efficiency_tradeoff() -> None:
                 zorder=4 if m == "LBM25" else 3,
             )
             dx, dy = base_offsets.get(m, (0, 9))
-            # Fine-tune crowded left clusters per dataset
+            # Fine-tune crowded clusters per dataset
             if "SciFact" in title and m == "BM25":
-                dx, dy = 14, 7
+                dx, dy = 22, 4
             elif "SciFact" in title and m == "BM25L":
-                dx, dy = 2, 12
+                dx, dy = -4, 13
             elif "SciFact" in title and m == "BM25+":
-                dx, dy = 16, -12
+                dx, dy = 14, -14
             elif "TREC-COVID" in title and m == "BM25":
-                dx, dy = 16, 6
+                dx, dy = 18, 6
             elif "TREC-COVID" in title and m == "BM25L":
-                dx, dy = 2, 11
+                dx, dy = -2, 12
             elif "TREC-COVID" in title and m == "BM25+":
-                dx, dy = 14, -12
+                dx, dy = 14, -13
+            elif "Dev" in title and m == "BM25+":
+                dx, dy = 0, 11
+            elif "Dev" in title and m == "BM25L":
+                dx, dy = 0, -14
             ax.annotate(
                 m,
                 (lat, ndcg),

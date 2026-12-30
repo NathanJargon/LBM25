@@ -131,8 +131,8 @@ Wait until the pill in the top-right corner turns green (**Engine Ready**). `Sci
 
 ### Step 1: Clone the repository
 ```powershell
-git clone https://github.com/NathanJargon/BM26.git
-cd BM26
+git clone https://github.com/NathanJargon/LBM25.git
+cd LBM25
 ```
 
 ### Step 2: Install frontend packages
